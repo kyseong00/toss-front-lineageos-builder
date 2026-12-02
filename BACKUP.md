@@ -96,6 +96,8 @@ Asata 사례에서는 RAM 적재 뒤에도 창 하단에 `MASKROM`이 남아 있
 
 ## 6. 파티션을 PC로 백업하기
 
+**799 네 이미지 빌더**는 [README.md](README.md)에 안내된 `super.img`, `boot.img`, `vbmeta.img`, `uboot.img`, `trust.img`, `bootchain.img` 여섯 파일이 필요합니다. 표에 없는 `bootchain.img`는 Start=`0x00000000`, Count=`0x00008000`으로 추가로 읽으세요(16 MiB). 반드시 설치할 대상 단말에서 추출해야 하며, 다른 단말의 초기 로더/GPT 백업으로 대신할 수 없습니다. 개별 파티션과 bootchain을 읽는 사이에는 쓰기 작업을 하지 마세요.
+
 자세한 백업 방법은 [디시인사이드의 `토스 프론트 관련 메모 4`](https://gall.dcinside.com/mgallery/board/view/?id=sff&no=1722898)를 참고해 주세요. 이 글은 토스 프론트 1.5세대를 기준으로 `rkDumper`와 RKDevTool을 함께 사용하는 과정을 설명합니다. 아래 내용은 작업 중 빠르게 확인할 수 있도록 핵심 순서만 정리한 것입니다.
 
 1. 4단계에서 임시 Loader 적재와 읽기 기능 확인을 마친 연결을 유지합니다.
