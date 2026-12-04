@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$StockSuper,
     [string]$LineageImage,
@@ -32,10 +32,10 @@ $SourceInfo = [ordered]@{
 $KnownStock = [ordered]@{
     SuperSize = [int64]2147483648
     # Reference only. The stock system partition is replaced by the GSI, and
-    # firmware builds differ here (761: 1381257216, 603: 1276092416).
-    ReferenceSystemSize = [int64]1381257216
-    VendorSize = [int64]220258304
-    OdmSize = [int64]585728
+    # firmware builds differ here (761: 1368997888, 603: 1276092416).
+    ReferenceSystemSize = [int64]1368997888
+    VendorSize = [int64]262877184
+    OdmSize = [int64]679936
 }
 
 # Values read from /vendor/build.prop of tested PLF02WH firmware builds.
@@ -44,17 +44,17 @@ $KnownVendor = [ordered]@{
     Devices = @('TOSS_Front', 'TOSS_Terminal')
     Board = 'p681x'
     AndroidVersion = '11'
-    TestedBuilds = @('603', '761')
+    TestedBuilds = @('603', '761', '799')
 }
 
 $Layout = [ordered]@{
     SuperSize = [int64]2147483648
     GroupName = 'rockchip_dynamic_partitions'
     GroupSize = [int64]2143289344
-    SystemSize = [int64]1922445312
-    SystemBlocks = 469347
-    VendorSize = [int64]220258304
-    OdmSize = [int64]585728
+    SystemSize = [int64]1879732224
+    SystemBlocks = 458919
+    VendorSize = [int64]262877184
+    OdmSize = [int64]679936
 }
 
 $RemovePaths = @(
@@ -497,6 +497,9 @@ try {
     if ($KnownVendor.TestedBuilds -notcontains $vendorBuild) {
         Write-Warning "Stock vendor build $vendorBuild has not been tested (tested: $($KnownVendor.TestedBuilds -join ', ')). Proceed with care."
     }
+    if ($vendorBuild -eq '799') {
+        Write-Warning 'Build 799 needs matching boot, vbmeta and signed uboot in addition to super. Use Build-799.ps1 and README.md.'
+    }
     Write-Step "stock vendor verified: $($deviceMatch.Groups[1].Value), build $vendorBuild"
 
     Write-Step 'Preparing raw LineageOS system image'
@@ -752,7 +755,8 @@ try {
             OpenGApps = [ordered]@{ FileName = [IO.Path]::GetFileName($OpenGApps); Sha256 = Get-Sha256 $OpenGApps }
         }
         LogicalPartitions = $partitionManifest
-        FlashScope = 'super only'
+        FlashScope = if ($vendorBuild -eq '799') { '799: use the four-image bundle from Build-799.ps1' } else { 'super only' }
+        StockBuild = $vendorBuild
         Notes = @(
             'Do not flash this image on PLF00WH or Toss Front generation 2.',
             'The generated image contains Google proprietary applications and is for personal use only.',

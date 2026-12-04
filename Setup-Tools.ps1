@@ -1,12 +1,14 @@
 [CmdletBinding()]
 param(
-    [string]$ToolsRoot = (Join-Path $PSScriptRoot '.tools'),
-    [string]$CygwinMirror = 'https://mirrors.kernel.org/sourceware/cygwin/'
+    [string]$ToolsRoot,
+    [string]$CygwinMirror = 'https://mirrors.kernel.org/sourceware/cygwin/',
+    [switch]$IncludeOpenSSL
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+if (-not $ToolsRoot) { $ToolsRoot = Join-Path $PSScriptRoot '.tools' }
 
 function Write-Step([string]$Message) {
     Write-Host "[tools] $Message" -ForegroundColor Cyan
@@ -105,6 +107,10 @@ $requiredCygwin = @(
     (Join-Path $CygwinRoot 'usr\sbin\resize2fs.exe')
 )
 $missingCygwin = @($requiredCygwin | Where-Object { -not (Test-Path -LiteralPath $_) })
+if ($IncludeOpenSSL) {
+    $requiredCygwin += (Join-Path $CygwinRoot 'bin\openssl.exe')
+    $missingCygwin = @($requiredCygwin | Where-Object { -not (Test-Path -LiteralPath $_) })
+}
 
 if ($missingCygwin.Count -gt 0) {
     $setup = Join-Path $CacheRoot 'setup-x86_64.exe'
@@ -129,7 +135,7 @@ if ($missingCygwin.Count -gt 0) {
             '--root', "$mappedDrive\cygwin",
             '--local-package-dir', "$mappedDrive\cache\cygwin-packages",
             '--site', $CygwinMirror,
-            '--packages', 'e2fsprogs,lzip,xz'
+            '--packages', $(if ($IncludeOpenSSL) { 'e2fsprogs,lzip,xz,openssl' } else { 'e2fsprogs,lzip,xz' })
         )
         $process = Start-Process -FilePath $setup -ArgumentList $setupArgs -Wait -PassThru -WindowStyle Hidden
         if ($process.ExitCode -ne 0) {

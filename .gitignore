@@ -2,10 +2,21 @@
 .work/
 input/*
 !input/.gitkeep
+!input/device799/
+input/device799/*
+!input/device799/.gitkeep
 output/*
 !output/.gitkeep
 *.img
 *.img.xz
 *.zip
 *.log
+research/
+__pycache__/
+*.pyc
+*.bak
+*.pem
+Prepare-799-Compatibility.py
+.799-staging-*/
+dist/
 

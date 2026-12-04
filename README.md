@@ -1,52 +1,45 @@
-# 토스 프론트 1.5세대용 LineageOS 18.1 + Pico GApps 빌더
+# 토스 프론트 1.5 / 순정 799 LineageOS 빌더
 
-[![ZIP 다운로드](https://img.shields.io/badge/ZIP-다운로드-2ea44f?style=for-the-badge&logo=github)](https://github.com/kyseong00/toss-front-lineageos-builder/archive/refs/heads/main.zip)
+**`Build.bat`을 더블클릭하면 됩니다.** 대상은 토스 프론트 1.5세대 **PLF02WH / 순정 빌드 799**입니다.
 
-토스 프론트 **1.5세대 PLF02WH 전용** PowerShell 빌더입니다. 직접 백업한 순정 `super.img`를 이용해 LineageOS 18.1과 Google 앱이 포함된 펌웨어를 만듭니다.
-
-> PLF00WH(1세대)와 2세대에는 사용할 수 없습니다.
-
-> 이 프로젝트는 어떠한 보증 없이 제공됩니다. 사용 중 발생하는 데이터 손실, 부팅 실패, 기기 손상 등 모든 결과와 책임은 사용자에게 있습니다.
+기존 [toss-front-lineageos-builder](https://github.com/kyseong00/toss-front-lineageos-builder)에, 799에서 성공한 boot·vbmeta·서명 U-Boot 구성을 추가했습니다. 생성할 이미지는 **super, boot, vbmeta, uboot 네 개**입니다.
 
 ## 준비
 
-- Windows 10/11 64비트
-- PowerShell 5.1 이상
-- C: 드라이브 여유 공간 14 GiB 이상
-- 본인 PLF02WH에서 읽은 순정 `super.img`
-- 인터넷 연결(도구와 공개 입력을 자동 다운로드할 때)
+- Windows 10/11 64비트와 인터넷 연결.
+- 이 폴더를 `D:\toss-builder`처럼 영문 경로에 보관. 빌드 드라이브 여유 공간 25 GiB 이상.
+- **설치할 단말에서 직접 읽은** 아래 여섯 백업 파일. 백업 방법은 [BACKUP.md](BACKUP.md)를 참고하세요.
 
-먼저 [BACKUP.md](BACKUP.md)를 참고해 순정 `super.img`를 백업한 뒤 `input\stock-super.img`에 넣어 주세요. 스크립트가 올바른 파일인지 자동으로 확인합니다.
+```text
+input/device799/
+  super.img
+  boot.img
+  vbmeta.img
+  uboot.img
+  trust.img
+  bootchain.img
+```
 
-확인된 순정 펌웨어는 빌드 761과 603입니다. 다른 빌드 번호도 구조가 같으면 경고만 띄우고 빌드를 계속합니다.
+다른 위치에 백업을 보관해도 됩니다. 백업 폴더 이름은 한글이어도 됩니다. Python과 빌드 도구는 첫 실행 시 프로젝트의 `.tools` 안에 자동으로 다운로드합니다. Python 사전 설치나 별도의 PowerShell 명령은 필요하지 않습니다.
 
 ## 실행
 
-`Build.bat`을 더블클릭한 뒤, 안내에 따라 `super.img` 파일을 창으로 끌어다 놓고 Enter 키를 누릅니다. 필요한 도구 설치와 빌드가 자동으로 진행됩니다.
+1. **Build.bat**을 더블클릭합니다.
+2. 백업 폴더를 창으로 끌어다 놓고 Enter를 누릅니다. 그 폴더의 `super.img` 파일을 끌어다 놓아도 됩니다. 위 `input/device799`에 넣었다면 Enter만 누릅니다.
+3. 표시되는 Google 앱 개인 사용 조건을 확인하고 `Y`를 입력합니다.
+4. 도구 준비 → 대상 백업 검사 → 이미지 생성 → 파일 검증이 자동으로 진행됩니다.
+5. 완료되면 화면에 표시된 결과 폴더의 **FLASHING.md**를 따라 RKDevTool에서 설치합니다.
 
-빌드가 끝나면 아래 두 파일이 생성됩니다.
+첫 결과는 `output/build799`에 생성됩니다. 기존 결과가 있으면 날짜와 임의 문자열이 붙은 새 폴더에 저장하므로 이전 결과를 덮어쓰지 않습니다. 실행 로그는 `output/build-….log`에 남습니다.
 
-```text
-output\super_PLF02WH_lineage18.1_gapps_pico.img
-output\super_PLF02WH_lineage18.1_gapps_pico.img.manifest.json
-```
+## 설치와 검증 범위
 
-스크립트가 필요한 파일을 내려받고 이미지를 만든 뒤 오류 여부까지 확인합니다.
+스크립트는 PC에서 이미지를 생성하며 **USB 플래싱이나 userdata 초기화를 실행하지 않습니다.** 실제 설치·userdata 초기화·복원과 설치 후 점검 방법은 빌드 결과 폴더의 `FLASHING.md`에 있습니다. 사용자 데이터 초기화는 앱·계정·파일을 삭제하므로 필요한 데이터를 먼저 별도로 백업하세요.
 
-## 펌웨어 설치
+기존 성공 사례는 사용자 보고로 부팅·일반 기능 동작이 확인되었으며 **카메라는 미검증**입니다. 같은 799라도 백업 해시·파티션 배치·초기 로더 검사를 통과해야 합니다. 이 구성은 AVB 검증을 끄며 userdata 암호화를 사용하지 않습니다.
 
-빌드된 펌웨어를 플래싱할 때는 **`super` 파티션 하나만** 선택합니다. RKDevTool에서 장치가 `Found One LOADER Device`로 인식되면 `Download Image` 표의 `super` 행에 결과 파일을 지정하고, 해당 행만 선택한 상태에서 `Run`을 누릅니다.
+## GitHub에 올릴 때
 
-RKDevTool은 **v2.96**을 사용해 주세요. v3.37은 정확히 2 GiB인 결과 파일을 `Image is larger than partition size`라며 거부합니다.
+이 폴더는 실행용 소스·문서와 빈 input/output 폴더만 포함합니다. 실제 실행 후 생기는 `.tools`, `.work`, `input`의 백업, `output` 결과, 개인키, 이미지는 `.gitignore`로 제외됩니다. 웹 업로드에서는 제외 설정이 자동 적용되지 않을 수 있으므로 생성된 파일을 직접 선택하지 마세요.
 
-처음 부팅되지 않으면 사용자 데이터 초기화가 필요할 수 있습니다. 초기화하면 모든 데이터가 지워지므로 백업 후 진행해 주세요. 부팅 화면에서 10분 이상 멈추면 다른 파티션을 추가로 플래싱하지 말고 로그와 백업 상태를 확인해 주세요.
-
-플래싱이 끝나면 기기가 자동으로 재부팅됩니다. 사용자 데이터를 지우려면 전원을 뺀 뒤 Loader 모드로 다시 들어가서 지워야 합니다. 그대로 진행하면 `failed to erase sectors` 오류가 납니다.
-
-## 복구
-
-부팅에 실패하더라도 출처가 불분명한 이미지를 추가로 쓰지 마세요. Loader/MaskROM 진입 여부를 확인한 뒤, 본인 장치에서 백업한 순정 이미지와 파티션 정보를 이용해 복구해야 합니다. 백업 방법은 [BACKUP.md](BACKUP.md)에 정리해 두었습니다.
-
-## 라이선스
-
-이 저장소에서 직접 작성한 스크립트와 문서는 [MIT License](LICENSE)로 배포합니다. 입력 파일, 다운로드되는 도구, LineageOS, OpenGApps, 순정 펌웨어와 생성 결과에는 각각 별도의 라이선스와 이용 조건이 적용됩니다.
+라이선스는 [LICENSE](LICENSE), 외부 도구와 Google 앱의 조건은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)를 확인하세요.
