@@ -19,8 +19,11 @@ $output = [IO.Path]::GetFullPath($OutputDirectory)
 if ($PSScriptRoot -match '[^\x00-\x7F]') { throw 'Extract this project to an ASCII-only path, e.g. D:\toss-builder. Backup folders may use Korean names.' }
 if (Test-Path -LiteralPath $output) { throw "Output already exists; choose a new directory: $output" }
 $helper = Join-Path $PSScriptRoot 'scripts\compat799.py'
-& $python $helper inspect --backup $backup
+$checkReport = Join-Path $PSScriptRoot ('output\compatibility-' + [Guid]::NewGuid().ToString('N') + '.json')
+& $python $helper inspect --backup $backup --report $checkReport
 if ($LASTEXITCODE -ne 0) { throw 'Target backup compatibility check failed; no bundle created.' }
+$checked = Get-Content -LiteralPath $checkReport -Raw -Encoding UTF8 | ConvertFrom-Json
+$expectedStockSha = $checked.source_files.super.sha256
 if ($ExistingSuper) {
     $super = (Resolve-Path -LiteralPath $ExistingSuper).Path
 } else {
@@ -28,7 +31,7 @@ if ($ExistingSuper) {
     New-Item -ItemType Directory -Path $work | Out-Null
     $stock = Join-Path $work 'stock-super.img'
     Copy-Item -LiteralPath (Join-Path $backup 'super.img') -Destination $stock
-    if ((Get-FileHash -LiteralPath $stock -Algorithm SHA256).Hash -ne 'DB3FCBA684CC1061025AC847B2C0577F788AE1A54D173D04C84DAA3E99A0D7D8') {
+    if ((Get-FileHash -LiteralPath $stock -Algorithm SHA256).Hash -ne $expectedStockSha) {
         throw 'Stock super changed during staging.'
     }
     $super = Join-Path $work 'super-lineage799.img'

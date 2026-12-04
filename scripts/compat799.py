@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa, padding
 
 from fetch_799_tools import verify_tools, digest
+from stock_super799 import inspect_stock_super, read_layout
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / '.tools/compat799'
@@ -75,14 +76,24 @@ def load_verifier():
     return module
 
 
-def inspect_backup(backup, verifier):
-    files = {}
+def inspect_backup(backup, verifier, report=None):
+    if report is None:
+        report = {}
+    files = report.setdefault('source_files', {})
+    report['stage'] = 'source_files'
     for name, (size, expected) in STOCK.items():
         path = backup / (name + '.img')
         require(path.is_file(), f'Missing backup: {path}')
         require(path.stat().st_size == size, f'Wrong size: {name}.img')
         files[name] = file_info(path)
-        require(files[name]['sha256'] == expected, f'Unsupported stock profile: {name}.img')
+        if name != 'super':
+            require(files[name]['sha256'] == expected, f'Unsupported stock profile: {name}.img')
+    report['stage'] = 'super_components'
+    report['stock_super'] = {'whole_image_matches_reference': files['super']['sha256'] == STOCK['super'][1]}
+    with work_directory() as temp:
+        inspect_stock_super(backup / 'super.img', backup / 'vbmeta.img', TOOLS,
+                            Path(temp), native_tool, report['stock_super'])
+    report['stage'] = 'bootchain'
     chain = backup / 'bootchain.img'
     require(chain.is_file() and chain.stat().st_size == 16777216,
             'Export bootchain.img from THIS target: Start=0, Count=0x8000 (16 MiB)')
@@ -99,7 +110,7 @@ def inspect_backup(backup, verifier):
                 f'{name}.img disagrees with bootchain.img')
     proof = verifier.verify_uboot(SimpleNamespace(target=chain, candidate=TOOLS / IMAGES['uboot']))
     # Keep unit identifiers out of the generated public-facing installation table.
-    return {'status': 'OFFLINE_COMPATIBLE_RUNTIME_UNTESTED', 'profile': 'PLF02WH-799',
+    report.update({'status': 'OFFLINE_COMPATIBLE_RUNTIME_UNTESTED', 'profile': 'PLF02WH-799',
             'checked_at_utc': datetime.now(timezone.utc).isoformat(),
             'device_writes_performed': False, 'device_boot_tested': False,
             'source_files': files, 'bootchain': file_info(chain), 'uboot_signature': proof,
@@ -107,7 +118,9 @@ def inspect_backup(backup, verifier):
             'partitions': {name: {'start_lba': start, 'sectors': count, 'bytes': count * 512}
                            for name, (start, count) in EXTENTS.items()},
             'not_validated': ['Hardware rollback fuses', 'Secondary GPT', 'Runtime and camera',
-                              'Whether supplied backups still reflect the connected device']}
+                              'Whether supplied backups still reflect the connected device']})
+    report['stage'] = 'backup_verified'
+    return report
 
 
 def read_cpio(data):
@@ -234,15 +247,16 @@ def native_tool(path, *args, cwd):
     return process.stdout
 
 
-def check_super(image, manifest_path, work, fstab):
+def check_super(image, manifest_path, work, fstab, expected_stock_sha, expected_odm_sha):
     manifest = load_json(manifest_path)
     require(image.stat().st_size == 2147483648, 'Super partition size mismatch')
     require(manifest['Output']['Size'] == image.stat().st_size and
             manifest['Output']['Sha256'].lower() == digest(image), 'Super manifest does not match image')
-    for label, expected in [('StockSuper', STOCK['super'][1]), ('Lineage', GSI_SHA), ('OpenGApps', GAPPS_SHA)]:
+    for label, expected in [('StockSuper', expected_stock_sha), ('Lineage', GSI_SHA), ('OpenGApps', GAPPS_SHA)]:
         require(manifest['Inputs'][label]['Sha256'].lower() == expected, f'Unexpected super input: {label}')
     require(set(manifest['LogicalPartitions']) == set(LOGICAL), 'Unexpected logical partition manifest')
     # Use ASCII native-tool paths even when the user's backup folder has Korean characters.
+    require(set(read_layout(image)['partitions']) == set(LOGICAL), 'Unexpected generated super layout')
     shutil.copyfile(image, work / 'super.img')
     parts = work / 'parts'
     parts.mkdir()
@@ -254,7 +268,7 @@ def check_super(image, manifest_path, work, fstab):
         require(path.stat().st_size == size == item['Size'] and digest(path) == item['Sha256'].lower(),
                 f'Logical partition differs: {name}')
         native_tool(ROOT / '.tools/cygwin/usr/sbin/e2fsck.exe', '-fn', 'parts/' + name + '.img', cwd=work)
-    require(digest(parts / 'odm.img') == '8aacb996439f1f5dbc7f014fafb942f8d4908f228d8eeceb5aaf698e661a15b0',
+    require(digest(parts / 'odm.img') == expected_odm_sha,
             'Stock ODM differs')
     native_tool(ROOT / '.tools/cygwin/usr/sbin/debugfs.exe', '-R',
                 'dump /etc/fstab.rk30board vendor-fstab.txt', 'parts/vendor.img', cwd=work)
@@ -295,6 +309,7 @@ def flashing_text(report, plan):
 
 
 def prepare(args, report):
+    report['stage'] = 'prepare_bundle'
     output = args.output.resolve()
     require(not output.exists(), 'Output already exists; choose a new directory')
     fstab = fstab_bytes()
@@ -304,7 +319,9 @@ def prepare(args, report):
         work, stage = Path(temp), Path(staging)
         super_work = work / 'super-check'
         super_work.mkdir()
-        super_manifest = check_super(args.super_image, Path(str(args.super_image) + '.manifest.json'), super_work, fstab)
+        super_manifest = check_super(args.super_image, Path(str(args.super_image) + '.manifest.json'), super_work, fstab,
+                                     report['source_files']['super']['sha256'],
+                                     report['stock_super']['layout']['partitions']['odm']['sha256'])
         unpacked = work / 'unpacked'
         flags = run_aosp('unpack_bootimg.py', '--boot_img', args.backup / 'boot.img', '--out', unpacked,
                          '--format', 'mkbootimg', '-0', capture=True)
@@ -351,9 +368,10 @@ def prepare(args, report):
             require(info['bytes'] == sectors * 512, f'Wrong output size: {name}')
             plan.append({'partition': name, 'file': filename, 'start_lba_hex': f'0x{start:08X}',
                          'sector_count_hex': f'0x{sectors:08X}', **info})
-        report.update({'schema_version': 1, 'images': plan, 'boot_preserved_components': preserved,
+        report.update({'schema_version': 2, 'images': plan, 'boot_preserved_components': preserved,
                        'boot_change': 'fstab only', 'vbmeta': vbmeta_proof,
                        'userdata_encrypted': False, 'fstab_sha256': hashlib.sha256(fstab).hexdigest()})
+        report['stage'] = 'bundle_verified'
         (stage / 'FLASHING.md').write_text(flashing_text(report, plan), encoding='utf-8')
         write_json(stage / 'manifest.json', report)
         stage.rename(output)
@@ -362,7 +380,7 @@ def prepare(args, report):
 
 def inspect_bundle(bundle, backup, report):
     manifest = load_json(bundle / 'manifest.json')
-    require(manifest['schema_version'] == 1 and manifest['profile'] == 'PLF02WH-799', 'Unknown bundle schema/profile')
+    require(manifest['schema_version'] in (1, 2) and manifest['profile'] == 'PLF02WH-799', 'Unknown bundle schema/profile')
     require(len(manifest['images']) == 4, 'Expected four images')
     require({row['partition'] for row in manifest['images']} == set(IMAGES), 'Unexpected image list')
     for row in manifest['images']:
@@ -376,13 +394,22 @@ def inspect_bundle(bundle, backup, report):
     require(digest(bundle / IMAGES['uboot']) == digest(TOOLS / IMAGES['uboot']), 'U-Boot differs')
     fstab = fstab_bytes()
     require(manifest['fstab_sha256'] == hashlib.sha256(fstab).hexdigest(), 'Fstab profile differs')
+    if manifest['schema_version'] == 2:
+        for name in ('vendor', 'odm'):
+            require(manifest['stock_super']['retained'][name]['data_sha256'] ==
+                    report['stock_super']['retained'][name]['data_sha256'], 'Bundle retained component differs: ' + name)
+        source_sha = manifest['source_files']['super']['sha256']
+        odm_sha = manifest['stock_super']['layout']['partitions']['odm']['sha256']
+    else:
+        source_sha = STOCK['super'][1]
+        odm_sha = '8aacb996439f1f5dbc7f014fafb942f8d4908f228d8eeceb5aaf698e661a15b0'
     with work_directory() as temp:
         work = Path(temp)
         check_boot(backup / 'boot.img', bundle / IMAGES['boot'], work / 'boot-check', fstab)
         check_vbmeta(bundle / IMAGES['vbmeta'], bundle / 'vbmeta-public.pem')
         super_work = work / 'super-check'
         super_work.mkdir()
-        check_super(bundle / IMAGES['super'], bundle / 'super-build-manifest.json', super_work, fstab)
+        check_super(bundle / IMAGES['super'], bundle / 'super-build-manifest.json', super_work, fstab, source_sha, odm_sha)
     for name in ('boot', 'vbmeta', 'uboot'):
         require(digest(bundle / 'rollback' / (name + '-stock799.img')) == STOCK[name][1], 'Rollback file differs')
     report['bundle_verified'] = True
@@ -396,28 +423,45 @@ def main():
     build = sub.add_parser('prepare', help='Create four images without writing to a device')
     for command in (inspect, build):
         command.add_argument('--backup', type=Path, required=True)
+        command.add_argument('--report', type=Path)
     inspect.add_argument('--bundle', type=Path)
-    inspect.add_argument('--report', type=Path)
     build.add_argument('--super', dest='super_image', type=Path, required=True)
     build.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    report_path = (args.report or ROOT / 'output' / ('compatibility-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '.json')).resolve()
+    if report_path.exists():
+        parser.exit(1, f'ERROR: Report already exists: {report_path}\n')
+    report = {'status': 'CHECKING', 'stage': 'tools', 'device_writes_performed': False,
+              'checked_at_utc': datetime.now(timezone.utc).isoformat()}
+    failure = None
     try:
         args.backup = args.backup.resolve()
         os.environ['PATH'] = str(ROOT / '.tools/cygwin/bin') + os.pathsep + os.environ['PATH']
         verifier = load_verifier()
         print('[799] Checking the target stock backups and initial loader...', flush=True)
-        report = inspect_backup(args.backup, verifier)
+        inspect_backup(args.backup, verifier, report)
         if args.command == 'prepare':
             args.super_image = args.super_image.resolve()
             prepare(args, report)
         else:
             if args.bundle:
+                report['stage'] = 'bundle_inspection'
                 inspect_bundle(args.bundle.resolve(), args.backup, report)
-            if args.report:
-                write_json(args.report.resolve(), report)
-            print(json.dumps(report, ensure_ascii=False, indent=2))
-    except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-        parser.exit(1, f'ERROR: {exc}\n')
+                report['stage'] = 'bundle_verified'
+            print(json.dumps({'status': report['status'], 'profile': report['profile'],
+                              'super_hash_matches_reference': report['stock_super']['whole_image_matches_reference'],
+                              'vendor_and_odm_verified': True,
+                              'bundle_verified': report.get('bundle_verified', False)}, indent=2))
+    except Exception as exc:
+        failure = f'{type(exc).__name__}: {exc}'
+        report.update({'status': 'REJECTED_DO_NOT_FLASH', 'error': failure})
+    try:
+        write_json(report_path, report)
+    except OSError as exc:
+        parser.exit(1, f'ERROR: Could not save report: {exc}\nOriginal error: {failure}\n')
+    print(f'Compatibility report: {report_path}', flush=True)
+    if failure:
+        parser.exit(1, f'ERROR: {failure}\n')
 
 
 if __name__ == '__main__':
