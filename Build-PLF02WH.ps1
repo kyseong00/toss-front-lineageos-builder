@@ -34,8 +34,11 @@ $KnownStock = [ordered]@{
     # Reference only. The stock system partition is replaced by the GSI, and
     # firmware builds differ here (761: 1381257216, 603: 1276092416).
     ReferenceSystemSize = [int64]1381257216
-    VendorSize = [int64]220258304
-    OdmSize = [int64]585728
+    # Reference only. vendor and odm are copied from the stock super as-is,
+    # so their partition sizes are taken from the stock images at build time
+    # (odm is 581632 bytes on build 728).
+    ReferenceVendorSize = [int64]220258304
+    ReferenceOdmSize = [int64]585728
 }
 
 # Values read from /vendor/build.prop of tested PLF02WH firmware builds.
@@ -44,7 +47,7 @@ $KnownVendor = [ordered]@{
     Devices = @('TOSS_Front', 'TOSS_Terminal')
     Board = 'p681x'
     AndroidVersion = '11'
-    TestedBuilds = @('603', '761')
+    TestedBuilds = @('603', '728', '761')
 }
 
 $Layout = [ordered]@{
@@ -53,8 +56,9 @@ $Layout = [ordered]@{
     GroupSize = [int64]2143289344
     SystemSize = [int64]1922445312
     SystemBlocks = 469347
-    VendorSize = [int64]220258304
-    OdmSize = [int64]585728
+    # Set from the stock vendor/odm images after unpacking.
+    VendorSize = [int64]0
+    OdmSize = [int64]0
 }
 
 $RemovePaths = @(
@@ -446,30 +450,39 @@ try {
     $stockPartsCyg = Convert-ToToolPath -WindowsPath $stockParts
     Invoke-Native -FilePath $tools.LpUnpack -ArgumentList @($stockSuperCyg, $stockPartsCyg)
 
-    $requiredStockPartitions = [ordered]@{
-        'system.img' = $null
-        'vendor.img' = $KnownStock.VendorSize
-        'odm.img' = $KnownStock.OdmSize
-    }
+    $requiredStockPartitions = @('system.img', 'vendor.img', 'odm.img')
     $actualStockPartitions = @(
         Get-ChildItem -LiteralPath $stockParts -File |
             Where-Object { $_.Extension -eq '.img' } |
             ForEach-Object { $_.Name }
     )
     $missingStockPartitions = @(
-        $requiredStockPartitions.Keys | Where-Object { $actualStockPartitions -notcontains $_ }
+        $requiredStockPartitions | Where-Object { $actualStockPartitions -notcontains $_ }
     )
     if ($missingStockPartitions.Count -gt 0) {
-        throw "stock super is missing required partitions.`nRequired: $($requiredStockPartitions.Keys -join ', ')`nActual:   $($actualStockPartitions -join ', ')"
+        throw "stock super is missing required partitions.`nRequired: $($requiredStockPartitions -join ', ')`nActual:   $($actualStockPartitions -join ', ')"
     }
 
-    foreach ($partitionName in $requiredStockPartitions.Keys) {
-        if ($null -eq $requiredStockPartitions[$partitionName]) { continue }
-        Assert-FileSize `
-            -Path (Join-Path $stockParts $partitionName) `
-            -Expected $requiredStockPartitions[$partitionName] `
-            -Label "stock $([IO.Path]::GetFileNameWithoutExtension($partitionName))"
+    # vendor and odm are reused unchanged, so size their partitions from the
+    # stock images instead of fixed values. Firmware builds differ here.
+    foreach ($entry in @(
+        @{ Name = 'vendor'; Key = 'VendorSize'; Reference = $KnownStock.ReferenceVendorSize },
+        @{ Name = 'odm'; Key = 'OdmSize'; Reference = $KnownStock.ReferenceOdmSize }
+    )) {
+        $size = (Get-Item -LiteralPath (Join-Path $stockParts "$($entry.Name).img")).Length
+        if ($size -le 0 -or ($size % 4096) -ne 0) {
+            throw "stock $($entry.Name) size $size bytes is not a positive multiple of 4096."
+        }
+        if ($size -ne $entry.Reference) {
+            Write-Warning "stock $($entry.Name) size is $size bytes (reference: $($entry.Reference)). The partition is sized from the stock image."
+        }
+        $Layout[$entry.Key] = [int64]$size
     }
+    $logicalTotal = $Layout.SystemSize + $Layout.VendorSize + $Layout.OdmSize
+    if ($logicalTotal -gt $Layout.GroupSize) {
+        throw "system ($($Layout.SystemSize)) + stock vendor ($($Layout.VendorSize)) + stock odm ($($Layout.OdmSize)) = $logicalTotal bytes, which exceeds the dynamic partition group ($($Layout.GroupSize) bytes). This firmware needs a smaller system partition, which this builder does not support yet."
+    }
+
     $stockSystemSize = (Get-Item -LiteralPath (Join-Path $stockParts 'system.img')).Length
     if ($stockSystemSize -ne $KnownStock.ReferenceSystemSize) {
         Write-Warning "stock system size is $stockSystemSize bytes (reference: $($KnownStock.ReferenceSystemSize)). This partition is replaced by the GSI, so the build continues."
